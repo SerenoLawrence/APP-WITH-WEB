@@ -49,17 +49,23 @@ class RouteGenerator {
         final raw = settings.arguments;
         String phone;
         bool isNewUser;
+        String? devOtp;
         if (raw is Map<String, dynamic>) {
           phone = raw['phone'] as String? ?? '';
           isNewUser = raw['isNewUser'] as bool? ?? true;
+          devOtp = raw['devOtp'] as String?;
         } else {
           phone = raw as String? ?? '';
           isNewUser = phone.isNotEmpty;
+          devOtp = null;
         }
-        return _slide(OtpScreen(phoneNumber: phone, isNewUser: isNewUser));
+        return _slide(OtpScreen(phoneNumber: phone, isNewUser: isNewUser, devOtp: devOtp));
 
       case AppRoutes.register:
-        return _slide(const RegisterScreen());
+        final args = settings.arguments as Map<String, dynamic>? ?? {};
+        return _slide(RegisterScreen(
+          initialPhone: args['phone'] as String?,
+        ));
 
       case AppRoutes.home:
         return _fade(const HomeScreen());

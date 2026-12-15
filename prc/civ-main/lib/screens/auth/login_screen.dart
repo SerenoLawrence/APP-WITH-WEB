@@ -6,6 +6,8 @@ import '../../core/routes/app_routes.dart';
 import '../../core/state/app_state.dart';
 import '../../core/utils/validators.dart';
 import '../../screens/auth/forgot_password_flow.dart';
+import '../../services/api_client.dart';
+import '../../services/auth_service.dart';
 import '../../widgets/buttons/primary_button.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -57,19 +59,34 @@ class _LoginScreenState extends State<LoginScreen>
   // ── Login handler ─────────────────────────────────────────────────────────
   void _login() async {
     if (!_formKey.currentState!.validate()) return;
-    if (_pin.length != 6) {
-      _showSnack('Please enter your 6-digit PIN', isError: true);
-      return;
-    }
 
     setState(() => _isLoading = true);
-    await Future.delayed(const Duration(milliseconds: 1200));
-    if (!mounted) return;
-    setState(() => _isLoading = false);
+    try {
+      final result = await AuthService.sendOtp(_phoneController.text.trim());
+      if (!mounted) return;
+      setState(() => _isLoading = false);
 
-    AppState().exitGuest();
-    Navigator.pushNamedAndRemoveUntil(
-        context, AppRoutes.home, (route) => false);
+      // Go to OTP verification. The OTP screen will call verify-otp and
+      // route to home (existing user) or registration (new user).
+      Navigator.pushNamed(
+        context,
+        AppRoutes.otp,
+        arguments: {
+          'phone': AuthService.normalizePhone(_phoneController.text.trim()),
+          'isNewUser': false,
+          'devOtp': result.devOtp,
+        },
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showSnack(e.message, isError: true);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showSnack('Could not connect to the server. Please try again.',
+          isError: true);
+    }
   }
 
   void _showSnack(String msg, {required bool isError}) {

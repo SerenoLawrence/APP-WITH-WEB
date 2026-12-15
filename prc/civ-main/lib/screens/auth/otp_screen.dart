@@ -3,17 +3,21 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/routes/app_routes.dart';
+import '../../services/api_client.dart';
+import '../../services/auth_service.dart';
 import '../../widgets/buttons/primary_button.dart';
 import '../../widgets/inputs/otp_box.dart';
 
 class OtpScreen extends StatefulWidget {
   final String phoneNumber;
   final bool isNewUser;
+  final String? devOtp;
 
   const OtpScreen({
     super.key,
     required this.phoneNumber,
     this.isNewUser = true,
+    this.devOtp,
   });
 
   @override
@@ -26,6 +30,7 @@ class _OtpScreenState extends State<OtpScreen>
   bool _isLoading = false;
   bool _isSending = false;
   bool _sendFailed = false;
+  String? _devOtp;
 
   int _resendSeconds = 60;
   Timer? _timer;
@@ -34,13 +39,11 @@ class _OtpScreenState extends State<OtpScreen>
   late Animation<double> _fadeAnim;
   late Animation<Offset> _slideAnim;
 
-  // ── Lifecycle ─────────────────────────────────────────────────────────────
-
   @override
   void initState() {
     super.initState();
+    _devOtp = widget.devOtp;
 
-    // Animations
     _animController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 700),
@@ -52,8 +55,9 @@ class _OtpScreenState extends State<OtpScreen>
         );
     _animController.forward();
 
-    // Send OTP as soon as the screen opens
-    _sendOtp();
+    // OTP was already sent by the previous screen (login/register).
+    // Just start the resend timer.
+    _startTimer();
   }
 
   @override
@@ -63,22 +67,35 @@ class _OtpScreenState extends State<OtpScreen>
     super.dispose();
   }
 
-  // ── Semaphore call ────────────────────────────────────────────────────────
-
   Future<void> _sendOtp() async {
     setState(() {
       _isSending = true;
       _sendFailed = false;
     });
-    await Future.delayed(const Duration(milliseconds: 800));
-    if (!mounted) return;
-    setState(() {
-      _isSending = false;
-    });
-    _startTimer();
+    try {
+      final result = await AuthService.sendOtp(widget.phoneNumber);
+      if (!mounted) return;
+      setState(() {
+        _isSending = false;
+        _devOtp = result.devOtp;
+      });
+      _startTimer();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isSending = false;
+        _sendFailed = true;
+      });
+      _showSnack(e.message, isError: true);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isSending = false;
+        _sendFailed = true;
+      });
+      _showSnack('Could not connect to the server.', isError: true);
+    }
   }
-
-  // ── Timer ─────────────────────────────────────────────────────────────────
 
   void _startTimer() {
     _timer?.cancel();
@@ -96,12 +113,12 @@ class _OtpScreenState extends State<OtpScreen>
     });
   }
 
-  // ── Actions ───────────────────────────────────────────────────────────────
-
   Future<void> _resend() async {
     await _sendOtp();
     if (!mounted) return;
-    _showSnack('OTP resent to ${widget.phoneNumber}', isError: false);
+    if (!_sendFailed) {
+      _showSnack('OTP resent to ${widget.phoneNumber}', isError: false);
+    }
   }
 
   Future<void> _verify() async {
@@ -110,28 +127,40 @@ class _OtpScreenState extends State<OtpScreen>
       return;
     }
     setState(() => _isLoading = true);
-    await Future.delayed(const Duration(milliseconds: 400));
-    if (!mounted) return;
-    setState(() => _isLoading = false);
+    try {
+      final result = await AuthService.verifyOtp(widget.phoneNumber, _otp);
+      if (!mounted) return;
+      setState(() => _isLoading = false);
 
-    // If new user → go to registration to complete profile.
-    // If existing user → go straight to home.
-    if (widget.isNewUser) {
-      Navigator.pushNamed(
-        context,
-        AppRoutes.register,
-        arguments: {'phone': widget.phoneNumber},
-      );
-    } else {
-      Navigator.pushNamedAndRemoveUntil(
-        context,
-        AppRoutes.home,
-        (route) => false,
-      );
+      if (result.isNewUser) {
+        // New user — go to registration to complete profile.
+        Navigator.pushNamed(
+          context,
+          AppRoutes.register,
+          arguments: {
+            'phone': result.phone ?? widget.phoneNumber,
+            'devOtp': _devOtp,
+          },
+        );
+      } else {
+        // Existing user — token already stored by AuthService.
+        Navigator.pushNamedAndRemoveUntil(
+          context,
+          AppRoutes.home,
+          (route) => false,
+        );
+      }
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showSnack(e.message, isError: true);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showSnack('Could not connect to the server. Please try again.',
+          isError: true);
     }
   }
-
-  // ── Helpers ───────────────────────────────────────────────────────────────
 
   void _showSnack(String message, {required bool isError}) {
     ScaffoldMessenger.of(context).showSnackBar(
@@ -150,8 +179,6 @@ class _OtpScreenState extends State<OtpScreen>
     final ss = (_resendSeconds % 60).toString().padLeft(2, '0');
     return '$mm:$ss';
   }
-
-  // ── Build ─────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
@@ -178,12 +205,8 @@ class _OtpScreenState extends State<OtpScreen>
             child: Column(
               children: [
                 const SizedBox(height: 20),
-
-                // ── OTP illustration ─────────────────────────────────────
                 const _OtpIllustration(),
                 const SizedBox(height: 32),
-
-                // ── Title ─────────────────────────────────────────────────
                 Text(
                   'Verify your number',
                   style: GoogleFonts.inter(
@@ -210,9 +233,30 @@ class _OtpScreenState extends State<OtpScreen>
                     color: AppColors.textPrimary,
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 12),
 
-                // ── Sending indicator ─────────────────────────────────────
+                // Dev OTP hint (server returns OTP in dev mode).
+                if (_devOtp != null && _devOtp!.isNotEmpty)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color: AppColors.primarySurface,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                          color: AppColors.primary.withOpacity(0.2)),
+                    ),
+                    child: Text(
+                      'Dev OTP: ${_devOtp!}',
+                      style: GoogleFonts.inter(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ),
+
                 if (_isSending)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
@@ -239,7 +283,6 @@ class _OtpScreenState extends State<OtpScreen>
                     ),
                   ),
 
-                // ── Send failed banner ────────────────────────────────────
                 if (_sendFailed)
                   Container(
                     margin: const EdgeInsets.only(bottom: 14),
@@ -271,16 +314,12 @@ class _OtpScreenState extends State<OtpScreen>
                   ),
 
                 const SizedBox(height: 16),
-
-                // ── OTP Input ─────────────────────────────────────────────
                 OtpInputRow(
                   length: 6,
                   onCompleted: (otp) => setState(() => _otp = otp),
                   onChanged: (otp) => setState(() => _otp = otp),
                 ),
                 const SizedBox(height: 32),
-
-                // ── Resend ────────────────────────────────────────────────
                 Text(
                   "Didn't receive the code?",
                   style: GoogleFonts.inter(
@@ -323,8 +362,6 @@ class _OtpScreenState extends State<OtpScreen>
                     ),
                   ),
                 const SizedBox(height: 40),
-
-                // ── Verify button ─────────────────────────────────────────
                 PrimaryButton(
                   label: 'Verify',
                   icon: Icons.verified_user_rounded,
@@ -332,8 +369,6 @@ class _OtpScreenState extends State<OtpScreen>
                   onPressed: _verify,
                 ),
                 const SizedBox(height: 14),
-
-                // ── Security note ──────────────────────────────────────────
                 Container(
                   padding: const EdgeInsets.symmetric(
                       horizontal: 16, vertical: 12),
@@ -361,26 +396,7 @@ class _OtpScreenState extends State<OtpScreen>
                     ],
                   ),
                 ),
-                const SizedBox(height: 16),
-
-                // ── Back text button ──────────────────────────────────────
-                TextButton.icon(
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(
-                    Icons.arrow_back_rounded,
-                    size: 16,
-                    color: AppColors.navy,
-                  ),
-                  label: Text(
-                    'Back',
-                    style: GoogleFonts.inter(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.navy,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 32),
+                const SizedBox(height: 40),
               ],
             ),
           ),
@@ -391,116 +407,77 @@ class _OtpScreenState extends State<OtpScreen>
 }
 
 // ── OTP Illustration ──────────────────────────────────────────────────────────
+
 class _OtpIllustration extends StatelessWidget {
   const _OtpIllustration();
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      height: 120,
+      width: 130,
+      height: 130,
       child: Stack(
         alignment: Alignment.center,
         children: [
-          // Phone outline
           Container(
-            width: 80,
-            height: 110,
+            width: 120,
+            height: 120,
+            decoration: const BoxDecoration(
+              color: Color(0xFFE3F2FD),
+              shape: BoxShape.circle,
+            ),
+          ),
+          Container(
+            width: 70,
+            height: 90,
             decoration: BoxDecoration(
-              color: AppColors.inputFill,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: AppColors.inputBorder, width: 2),
+              color: AppColors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppColors.primary, width: 2.5),
+              boxShadow: [
+                BoxShadow(
+                  color: AppColors.primary.withOpacity(0.2),
+                  blurRadius: 10,
+                  offset: const Offset(0, 4),
+                ),
+              ],
             ),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const SizedBox(height: 12),
-                Container(
-                  width: 50,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: AppColors.divider,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                ),
+                const Icon(Icons.lock_rounded,
+                    color: AppColors.primary, size: 28),
                 const SizedBox(height: 6),
-                Container(
-                  width: 40,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: AppColors.divider,
-                    borderRadius: BorderRadius.circular(4),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: List.generate(
+                    3,
+                    (i) => Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 2),
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                        color: AppColors.primary,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-
-          // OTP badge
           Positioned(
-            top: 0,
-            right: 60,
+            right: 0,
+            bottom: 8,
             child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(
-                color: AppColors.navy,
-                borderRadius: BorderRadius.circular(10),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppColors.navy.withOpacity(0.3),
-                    blurRadius: 8,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
-              ),
-              child: Text(
-                '123456',
-                style: GoogleFonts.robotoMono(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.white,
-                  letterSpacing: 2,
-                ),
-              ),
-            ),
-          ),
-
-          // Verified badge
-          Positioned(
-            bottom: 4,
-            right: 55,
-            child: Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: AppColors.statusResolved,
+              width: 34,
+              height: 34,
+              decoration: const BoxDecoration(
+                color: AppColors.primary,
                 shape: BoxShape.circle,
-                border: Border.all(color: AppColors.white, width: 2),
               ),
-              child: const Icon(
-                Icons.check_rounded,
-                color: AppColors.white,
-                size: 16,
-              ),
-            ),
-          ),
-
-          // Sparkle decorations
-          Positioned(
-            top: 8,
-            left: 20,
-            child: Icon(
-              Icons.star_rounded,
-              size: 12,
-              color: AppColors.primary.withOpacity(0.5),
-            ),
-          ),
-          Positioned(
-            bottom: 12,
-            left: 15,
-            child: Icon(
-              Icons.star_rounded,
-              size: 8,
-              color: AppColors.statusPending.withOpacity(0.6),
+              child:
+                  const Icon(Icons.sms_rounded, color: Colors.white, size: 18),
             ),
           ),
         ],
