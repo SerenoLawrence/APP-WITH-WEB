@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/utils/dummy_data.dart';
+import '../../services/auth_service.dart';
 import '../../core/utils/helpers.dart';
 import '../../core/state/app_state.dart';
 
@@ -12,7 +13,7 @@ class ProfileScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final user = DummyData.currentUser;
+    final user = AuthService.currentUserOrNull ?? DummyData.currentUser;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -310,10 +311,13 @@ class ProfileScreen extends StatelessWidget {
                     color: AppColors.textSecondary)),
           ),
           ElevatedButton(
-            onPressed: () {
+            onPressed: () async {
               Navigator.pop(ctx);
-              Navigator.pushNamedAndRemoveUntil(
-                  context, AppRoutes.login, (r) => false);
+              await AuthService.logout();
+              if (context.mounted) {
+                Navigator.pushNamedAndRemoveUntil(
+                    context, AppRoutes.login, (r) => false);
+              }
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFFDC2626),

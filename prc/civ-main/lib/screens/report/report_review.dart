@@ -1,9 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/state/app_state.dart';
 import '../../core/utils/helpers.dart';
+import '../../services/api_client.dart';
+import '../../services/report_service.dart';
 import '../../widgets/navigation/app_bar.dart';
 import '_report_stepper.dart';
 
@@ -35,24 +39,67 @@ class _ReportReviewScreenState extends State<ReportReviewScreen> {
       return;
     }
     setState(() => _isSubmitting = true);
-    await Future.delayed(const Duration(milliseconds: 1500));
-    if (!mounted) return;
+    try {
+      // Collect photo files (photoPaths is a List<String> from photo screen).
+      final rawPaths = widget.reportData['photoPaths'];
+      final photos = <File>[];
+      if (rawPaths is List) {
+        for (final p in rawPaths) {
+          if (p is String && p.isNotEmpty) {
+            final f = File(p);
+            if (await f.exists()) photos.add(f);
+          }
+        }
+      }
 
-    final refNumber = AppHelpers.generateRefNumber();
-    final submittedData = {
-      ...widget.reportData,
-      'referenceNumber': refNumber,
-      'submittedAt': DateTime.now().toIso8601String(),
-    };
-    final newReport = AppState.buildFromFormData(submittedData);
-    AppState().addReport(newReport);
+      final report = await ReportService.submitReport(
+        widget.reportData,
+        photos: photos,
+      );
 
-    Navigator.pushNamedAndRemoveUntil(
-      context,
-      AppRoutes.reportSubmitted,
-      (r) => r.settings.name == AppRoutes.home,
-      arguments: submittedData,
-    );
+      // Keep local state in sync for screens that still read it.
+      AppState().addReport(report);
+
+      if (!mounted) return;
+      final submittedData = {
+        ...widget.reportData,
+        'referenceNumber': report.referenceNumber,
+        'submittedAt': report.submittedAt.toIso8601String(),
+        'status': report.status,
+        'imageUrl': report.imageUrl,
+      };
+
+      Navigator.pushNamedAndRemoveUntil(
+        context,
+        AppRoutes.reportSubmitted,
+        (r) => r.settings.name == AppRoutes.home,
+        arguments: submittedData,
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _isSubmitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: const Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          margin: const EdgeInsets.all(16),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isSubmitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('Could not connect to the server. Please try again.'),
+          backgroundColor: const Color(0xFFDC2626),
+          behavior: SnackBarBehavior.floating,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+          margin: const EdgeInsets.all(16),
+        ),
+      );
+    }
   }
 
   @override

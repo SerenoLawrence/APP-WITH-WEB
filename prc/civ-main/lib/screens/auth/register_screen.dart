@@ -5,10 +5,13 @@ import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_strings.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/utils/validators.dart';
+import '../../services/api_client.dart';
+import '../../services/auth_service.dart';
 import '../../widgets/buttons/primary_button.dart';
 
 class RegisterScreen extends StatefulWidget {
-  const RegisterScreen({super.key});
+  final String? initialPhone;
+  const RegisterScreen({super.key, this.initialPhone});
 
   @override
   State<RegisterScreen> createState() => _RegisterScreenState();
@@ -41,6 +44,14 @@ class _RegisterScreenState extends State<RegisterScreen>
   @override
   void initState() {
     super.initState();
+    // Prefill phone from OTP flow (server uses 63XXXXXXXXXX format).
+    final p = widget.initialPhone;
+    if (p != null && p.isNotEmpty) {
+      var local = p.replaceAll(RegExp(r'[^0-9]'), '');
+      if (local.startsWith('63')) local = local.substring(2);
+      if (local.startsWith('0')) local = local.substring(1);
+      _phoneCtrl.text = local;
+    }
     _animController = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 600));
     _fadeAnim =
@@ -105,20 +116,28 @@ class _RegisterScreenState extends State<RegisterScreen>
     }
 
     setState(() => _isLoading = true);
-    await Future.delayed(const Duration(milliseconds: 600));
-    if (!mounted) return;
-    setState(() => _isLoading = false);
-
-    // Go to OTP screen to verify phone number — after OTP → home
-    final phone = '+63 ${_phoneCtrl.text.trim()}';
-    Navigator.pushNamed(
-      context,
-      AppRoutes.otp,
-      arguments: {
-        'phone': phone,
-        'isNewUser': false, // after OTP verify → goes straight to home
-      },
-    );
+    try {
+      await AuthService.register(
+        fullName: _nameCtrl.text.trim(),
+        phoneNumber: _phoneCtrl.text.trim(),
+        barangay: _selectedBarangay!,
+        pin: _pin,
+        email: _emailCtrl.text.trim(),
+      );
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      Navigator.pushNamedAndRemoveUntil(
+          context, AppRoutes.home, (route) => false);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showSnack(e.message, isError: true);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showSnack('Could not connect to the server. Please try again.',
+          isError: true);
+    }
   }
 
   void _showSnack(String msg, {required bool isError}) {

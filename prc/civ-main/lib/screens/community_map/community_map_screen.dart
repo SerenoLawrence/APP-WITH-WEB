@@ -6,6 +6,8 @@ import '../../core/constants/app_colors.dart';
 import '../../core/routes/app_routes.dart';
 import '../../core/utils/dummy_data.dart';
 import '../../core/utils/helpers.dart';
+import '../../models/report.dart';
+import '../../services/report_service.dart';
 import '../../widgets/map/filter_chip.dart';
 
 class CommunityMapScreen extends StatefulWidget {
@@ -20,24 +22,68 @@ class _CommunityMapScreenState extends State<CommunityMapScreen> {
   String _activeFilter = 'All';
   MapPin? _selectedPin;
   final MapController _mapController = MapController();
+  List<MapPin> _pins = [];
+  bool _loading = true;
+  String? _error;
 
   // Digos City center
   static const LatLng _center = LatLng(6.7498, 125.3572);
 
-  List<MapPin> get _filteredPins {
-    if (_activeFilter == 'All') return DummyData.communityPins;
-    return DummyData.communityPins
-        .where((p) => p.category == _activeFilter)
-        .toList();
+  @override
+  void initState() {
+    super.initState();
+    _load();
   }
 
-  int get _infraCount => DummyData.communityPins
-      .where((p) => p.category == 'Infrastructure')
-      .length;
-  int get _envCount =>
-      DummyData.communityPins.where((p) => p.category == 'Environment').length;
-  int get _othersCount =>
-      DummyData.communityPins.where((p) => p.category == 'Others').length;
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final reports = await ReportService.getCommunityReports();
+      final pins = reports
+          .where((r) => r.latitude != 0.0 || r.longitude != 0.0)
+          .map(_pinFromReport)
+          .toList();
+      if (!mounted) return;
+      setState(() {
+        _pins = pins;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Could not load community reports.';
+        _loading = false;
+      });
+    }
+  }
+
+  MapPin _pinFromReport(IncidentReport r) {
+    return MapPin(
+      id: r.id,
+      reportId: r.id,
+      category: r.category,
+      issue: r.issue,
+      description: r.description,
+      barangay: r.barangay,
+      status: r.status,
+      referenceNumber: r.referenceNumber,
+      lat: r.latitude,
+      lng: r.longitude,
+      imageUrl: r.imageUrl,
+    );
+  }
+
+  List<MapPin> get _filteredPins {
+    if (_activeFilter == 'All') return _pins;
+    return _pins.where((p) => p.category == _activeFilter).toList();
+  }
+
+  int get _infraCount => _pins.where((p) => p.category == 'Infrastructure').length;
+  int get _envCount => _pins.where((p) => p.category == 'Environment').length;
+  int get _othersCount => _pins.where((p) => p.category == 'Others').length;
 
   void _onPinTap(MapPin pin) {
     setState(() => _selectedPin = _selectedPin?.id == pin.id ? null : pin);
@@ -58,6 +104,18 @@ class _CommunityMapScreenState extends State<CommunityMapScreen> {
                 _selectedPin = null;
               }),
             ),
+            if (_loading)
+              const LinearProgressIndicator(minHeight: 2),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: Row(
+                  children: [
+                    Expanded(child: Text(_error!, style: GoogleFonts.inter(color: Colors.red))),
+                    TextButton(onPressed: _load, child: const Text('Retry')),
+                  ],
+                ),
+              ),
             Expanded(
               child: Stack(
                 children: [
@@ -157,7 +215,7 @@ class _CommunityMapScreenState extends State<CommunityMapScreen> {
                     )
                   : _StatsBar(
                       key: const ValueKey('stats'),
-                      total: DummyData.communityPins.length,
+                      total: _pins.length,
                       infraCount: _infraCount,
                       envCount: _envCount,
                       othersCount: _othersCount,

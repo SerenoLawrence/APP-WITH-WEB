@@ -79,6 +79,53 @@ class IncidentReport {
         assignedOffice: assignedOffice ?? this.assignedOffice,
         activityLog: activityLog ?? this.activityLog,
       );
+
+  factory IncidentReport.fromJson(Map<String, dynamic> json) {
+    final activityRaw = json['activityLog'];
+    final activities = (activityRaw is List)
+        ? activityRaw
+            .whereType<Map>()
+            .map((e) => ActivityEntry.fromJson(Map<String, dynamic>.from(e)))
+            .toList()
+        : <ActivityEntry>[];
+
+    DateTime? parseDate(dynamic v) {
+      if (v == null) return null;
+      return DateTime.tryParse(v.toString());
+    }
+
+    double parseDouble(dynamic v) {
+      if (v is num) return v.toDouble();
+      return double.tryParse(v?.toString() ?? '') ?? 0.0;
+    }
+
+    // imageUrl can come as imageUrl or photo_url; also support imageUrls list.
+    String? imageUrl = json['imageUrl']?.toString() ?? json['photo_url']?.toString();
+    final imageUrls = json['imageUrls'];
+    if ((imageUrl == null || imageUrl.isEmpty) && imageUrls is List && imageUrls.isNotEmpty) {
+      imageUrl = imageUrls.first?.toString();
+    }
+    if (imageUrl != null && imageUrl.isEmpty) imageUrl = null;
+
+    return IncidentReport(
+      id: (json['id'] ?? '').toString(),
+      referenceNumber: (json['referenceNumber'] ?? json['reference_number'] ?? '').toString(),
+      category: (json['category'] ?? '').toString(),
+      issue: (json['issue'] ?? json['concern'] ?? '').toString(),
+      description: (json['description'] ?? '').toString(),
+      barangay: (json['barangay'] ?? '').toString(),
+      status: (json['status'] ?? 'Submitted').toString(),
+      severity: (json['severity'] ?? 'Moderate').toString(),
+      submittedAt: parseDate(json['submittedAt'] ?? json['created_at']) ?? DateTime.now(),
+      resolvedAt: parseDate(json['resolvedAt'] ?? json['resolved_at']),
+      imageUrl: imageUrl,
+      afterImageUrl: json['afterImageUrl']?.toString(),
+      latitude: parseDouble(json['latitude'] ?? json['lat']),
+      longitude: parseDouble(json['longitude'] ?? json['lng']),
+      assignedOffice: json['assignedOffice']?.toString() ?? json['assigned_office']?.toString(),
+      activityLog: activities,
+    );
+  }
 }
 
 class ActivityEntry {
@@ -93,4 +140,13 @@ class ActivityEntry {
     required this.timestamp,
     required this.status,
   });
+
+  factory ActivityEntry.fromJson(Map<String, dynamic> json) {
+    return ActivityEntry(
+      title: (json['title'] ?? '').toString(),
+      description: (json['description'] ?? '').toString(),
+      timestamp: DateTime.tryParse((json['timestamp'] ?? '').toString()) ?? DateTime.now(),
+      status: (json['status'] ?? '').toString(),
+    );
+  }
 }
